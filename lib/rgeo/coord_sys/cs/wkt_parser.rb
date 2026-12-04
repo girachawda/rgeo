@@ -11,7 +11,13 @@ module RGeo
     module CS
       class WKTParser # :nodoc:
         def initialize(str)
-          @scanner = StringScanner.new(str)
+          # Split the input into raw tokens in a single pass: a quoted string
+          # (the closing quote may be missing at the end of the input), a
+          # punctuation character, a type name, or any other run of
+          # characters. Whitespace is the only thing that falls between
+          # matches. Tokens are classified lazily in next_token.
+          @tokens = str.scan(/"[^"]*"?|[,()\[\]]|[a-zA-Z]\w*|[^\s()\[\],"]+/)
+          @token_index = 0
           next_token
         end
 
@@ -200,34 +206,37 @@ module RGeo
         end
 
         def next_token # :nodoc:
-          @scanner.skip(/\s+/)
-          case @scanner.peek(1)
-          when '"'
-            @scanner.getch
-            @cur_token = QuotedString.new(@scanner.scan(/[^"]*/))
-            @scanner.getch
+          token = @tokens[@token_index]
+          @token_index += 1 if token
+          case token
+          when nil
+            @cur_token = nil
           when ","
-            @scanner.getch
             @cur_token = :comma
           when "(", "["
-            @scanner.getch
             @cur_token = :begin
           when "]", ")"
-            @scanner.getch
             @cur_token = :end
-          when /[a-zA-Z]/
-            @cur_token = TypeString.new(@scanner.scan(/[a-zA-Z]\w*/))
-          when "", nil
-            @cur_token = nil
           else
-            @scanner.scan_until(/[^\s()\[\],"]+/)
-            token = @scanner.matched
+            if token.start_with?('"')
+              # Drop the quotes. The closing one is missing at the end of input.
+              @cur_token = QuotedString.new(token.byteslice(1..).delete_suffix('"'))
+            elsif token.match?(/\A[a-zA-Z]/)
+              @cur_token = TypeString.new(token)
+            else
+              # The previous implementation looked at the first *byte* of the
+              # token, so a token starting with a multibyte character raised
+              # ArgumentError. Keep raising the same error.
+              unless token.ascii_only? || token.byteslice(0, 1).valid_encoding?
+                raise ArgumentError, "invalid byte sequence in #{token.encoding}"
+              end
 
-            unless token =~ /^[-+]?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?$/
-              raise Error::ParseError, "Bad token: #{token.inspect}"
+              unless token =~ /^[-+]?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?$/
+                raise Error::ParseError, "Bad token: #{token.inspect}"
+              end
+
+              @cur_token = token.to_f
             end
-
-            @cur_token = token.to_f
           end
           @cur_token
         end

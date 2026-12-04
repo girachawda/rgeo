@@ -1,5 +1,9 @@
 ### Unreleased
 
+**Minor Changes**
+
+* Parse WKT and coordinate system WKT without `StringScanner`, so `require "rgeo"` no longer loads `strscan` (@girachawda)
+
 **Bug Fixes**
 
 * Add a `:precision` option for `simple_factory` instances to reduce invalid self-intersection issues

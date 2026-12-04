@@ -6,8 +6,6 @@
 #
 # -----------------------------------------------------------------------------
 
-require "strscan"
-
 module RGeo
   module WKRep
     # This class provides the functionality of parsing a geometry from
@@ -391,13 +389,29 @@ module RGeo
         ensure_factory.multi_polygon(polygons)
       end
 
+      # A token is punctuation or a run of other non-whitespace characters.
+      # Only whitespace falls between tokens.
+      TOKEN_REGEX = /\(|\)|\[|\]|,|[^\s()\[\],]+/
+      private_constant :TOKEN_REGEX
+
       def start_scanner(str)
-        @scanner = StringScanner.new(str)
+        # parse made this string, so it is safe to freeze. Each match then
+        # shares it instead of copying it.
+        @string = str.freeze
+        @position = 0
+        @token_index = 0
+        # ASCII-only input is read one token at a time: a character offset is
+        # also a byte offset there, so String#index from an offset is cheap.
+        # Any other input is split up front, because finding a character
+        # offset in it means counting from the start of the string each time.
+        # Such input can only parse if its non-ASCII part is never reached.
+        @tokens = str.scan(TOKEN_REGEX) unless str.ascii_only?
         next_token
       end
 
       def clean_scanner
-        @scanner = nil
+        @string = nil
+        @tokens = nil
         @cur_token = nil
       end
 
@@ -406,8 +420,16 @@ module RGeo
       end
 
       def next_token
-        if @scanner.scan_until(/\(|\)|\[|\]|,|[^\s()\[\],]+/)
-          token = @scanner.matched
+        if @tokens
+          token = @tokens[@token_index]
+          @token_index += 1 if token
+        elsif (start = @string.index(TOKEN_REGEX, @position))
+          # MatchData#end would count characters from the start of the string.
+          token = Regexp.last_match(0)
+          @position = start + token.length
+        end
+
+        if token
           case token
           when /^[-+]?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?$/
             @cur_token = token.to_f

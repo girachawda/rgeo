@@ -628,4 +628,92 @@ class OgcCsTest < Minitest::Test # :nodoc:
     end
     assert_equal error.message, "PROJCS must contain either 0 or 2 AXIS parameters"
   end
+
+  def test_parse_tokens_separated_by_any_whitespace
+    input = "UNIT\n[ \"metre\" ,\t1.0 ,\r\nAUTHORITY [\"EPSG\",\f\"9001\"]\v] \n"
+    obj = RGeo::CoordSys::CS.create_from_wkt(input)
+    assert_kind_of(RGeo::CoordSys::CS::Unit, obj)
+    assert_equal("metre", obj.name)
+    assert_equal(1.0, obj.conversion_factor)
+    assert_equal("9001", obj.authority_code)
+  end
+
+  def test_parse_quoted_string_with_delimiters
+    obj = RGeo::CoordSys::CS.create_from_wkt("UNIT[\" a, (b) [c]\t\",1.0]")
+    assert_equal(" a, (b) [c]\t", obj.name)
+  end
+
+  def test_parse_quoted_string_with_multibyte_characters
+    obj = RGeo::CoordSys::CS.create_from_wkt("UNIT[\"R\u00e9seau g\u00e9od\u00e9sique\",1.0]")
+    assert_equal("R\u00e9seau g\u00e9od\u00e9sique", obj.name)
+    assert_equal(Encoding::UTF_8, obj.name.encoding)
+  end
+
+  def test_parse_quoted_string_in_binary_string
+    obj = RGeo::CoordSys::CS.create_from_wkt("UNIT[\"\xE9\",1.0]".b)
+    assert_equal("\xE9".b, obj.name)
+    assert_equal(Encoding::BINARY, obj.name.encoding)
+  end
+
+  def test_parse_error_for_unterminated_quoted_string
+    error = assert_raises(RGeo::Error::ParseError) do
+      RGeo::CoordSys::CS.create_from_wkt('UNIT["metre')
+    end
+    assert_equal(":end expected but nil found.", error.message)
+  end
+
+  def test_parse_type_name_boundaries
+    # A type name is a letter followed by word characters, so "NORTH_1-1"
+    # is the type name "NORTH_1" followed by the number -1.
+    error = assert_raises(RGeo::Error::ParseError) do
+      RGeo::CoordSys::CS.create_from_wkt('AXIS["Lat",NORTH_1-1]')
+    end
+    assert_equal(":end expected but -1.0 found.", error.message)
+  end
+
+  def test_parse_error_for_bad_token
+    error = assert_raises(RGeo::Error::ParseError) do
+      RGeo::CoordSys::CS.create_from_wkt('UNIT["metre",1x]')
+    end
+    assert_equal('Bad token: "1x"', error.message)
+  end
+
+  def test_parse_error_for_empty_string
+    error = assert_raises(RGeo::Error::ParseError) do
+      RGeo::CoordSys::CS.create_from_wkt(" ")
+    end
+    assert_equal("Found token  when we expected a value", error.message)
+  end
+
+  def test_parse_error_for_multibyte_characters
+    error = assert_raises(RGeo::Error::ParseError) do
+      RGeo::CoordSys::CS.create_from_wkt("UNIT[\"metre\",1\u00e9]")
+    end
+    assert_equal("Bad token: \"1\u00e9\"", error.message)
+
+    # A token that starts with a multibyte character raises ArgumentError.
+    error = assert_raises(ArgumentError) do
+      RGeo::CoordSys::CS.create_from_wkt("UNIT[\"metre\",\u00e9]")
+    end
+    assert_equal("invalid byte sequence in UTF-8", error.message)
+
+    # A single-byte encoding raises ParseError instead.
+    error = assert_raises(RGeo::Error::ParseError) do
+      RGeo::CoordSys::CS.create_from_wkt("UNIT[\"metre\",\xE9]".dup.force_encoding(Encoding::ISO_8859_1))
+    end
+    assert_equal('Bad token: "\xE9"', error.message)
+  end
+
+  def test_parse_error_for_invalid_byte_sequence
+    error = assert_raises(ArgumentError) do
+      RGeo::CoordSys::CS.create_from_wkt("UNIT[\"\xff\",1.0]".dup.force_encoding(Encoding::UTF_8))
+    end
+    assert_equal("invalid byte sequence in UTF-8", error.message)
+  end
+
+  def test_parse_error_for_ascii_incompatible_encoding
+    assert_raises(Encoding::CompatibilityError) do
+      RGeo::CoordSys::CS.create_from_wkt('UNIT["metre",1.0]'.encode(Encoding::UTF_16LE))
+    end
+  end
 end

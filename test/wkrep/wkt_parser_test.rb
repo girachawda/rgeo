@@ -416,4 +416,97 @@ class WKTParserTest < Minitest::Test # :nodoc:
       end
     end.map(&:join)
   end
+
+  def test_tokens_separated_by_any_whitespace
+    parser = RGeo::WKRep::WKTParser.new
+    obj = parser.parse("  LINESTRING\t(\n1 \r2,\f3\v4 ) \n")
+    assert_equal(RGeo::Feature::LineString, obj.geometry_type)
+    assert_equal([[1.0, 2.0], [3.0, 4.0]], obj.points.map { |p| [p.x, p.y] })
+  end
+
+  def test_tokens_without_whitespace_and_square_brackets
+    parser = RGeo::WKRep::WKTParser.new
+    obj = parser.parse("MULTIPOINT[(1 2),[3 4]]")
+    assert_equal(RGeo::Feature::MultiPoint, obj.geometry_type)
+    assert_equal([[1.0, 2.0], [3.0, 4.0]], obj.map { |p| [p.x, p.y] })
+  end
+
+  def test_bad_token
+    parser = RGeo::WKRep::WKTParser.new
+    error = assert_raises(RGeo::Error::ParseError) do
+      parser.parse("POINT(1 2x)")
+    end
+    assert_equal('Bad token: "2x"', error.message)
+  end
+
+  def test_empty_string
+    parser = RGeo::WKRep::WKTParser.new
+    error = assert_raises(RGeo::Error::ParseError) do
+      parser.parse(" ")
+    end
+    assert_equal("String expected but nil found.", error.message)
+  end
+
+  def test_extra_tokens
+    parser = RGeo::WKRep::WKTParser.new
+    error = assert_raises(RGeo::Error::ParseError) do
+      parser.parse("POINT(1 2) foo")
+    end
+    assert_equal('Extra tokens beginning with "foo".', error.message)
+  end
+
+  def test_ignored_extra_tokens_are_not_checked
+    # Only the first token after the geometry is read.
+    parser = RGeo::WKRep::WKTParser.new(nil, ignore_extra_tokens: true)
+    obj = parser.parse("POINT(1 2) foo !? \u00e9")
+    assert_equal(RGeo::Feature::Point, obj.geometry_type)
+  end
+
+  def test_multibyte_characters
+    parser = RGeo::WKRep::WKTParser.new
+    error = assert_raises(RGeo::Error::ParseError) do
+      parser.parse("POINT(1 2) \u00e9t\u00e9")
+    end
+    assert_equal("Bad token: \"\u00e9t\u00e9\"", error.message)
+
+    # Only ASCII whitespace separates tokens.
+    error = assert_raises(RGeo::Error::ParseError) do
+      parser.parse("POINT(1\u00a02)")
+    end
+    assert_equal("Bad token: #{"1\u00a02".inspect}", error.message)
+  end
+
+  def test_invalid_byte_sequence
+    parser = RGeo::WKRep::WKTParser.new
+    assert_raises(ArgumentError) do
+      parser.parse("POINT(1 2) \xff".dup.force_encoding(Encoding::UTF_8))
+    end
+  end
+
+  def test_binary_string
+    parser = RGeo::WKRep::WKTParser.new
+    obj = parser.parse("POINT(1 2)".b)
+    assert_equal(RGeo::Feature::Point, obj.geometry_type)
+    error = assert_raises(RGeo::Error::ParseError) do
+      parser.parse("POINT(1 2) \xff".b)
+    end
+    assert_equal('Bad token: "\xFF"', error.message)
+  end
+
+  def test_ascii_incompatible_encoding
+    parser = RGeo::WKRep::WKTParser.new
+    assert_raises(Encoding::CompatibilityError) do
+      parser.parse("POINT(1 2)".encode(Encoding::UTF_16LE))
+    end
+  end
+
+  def test_parser_is_reusable_after_error
+    parser = RGeo::WKRep::WKTParser.new
+    assert_raises(RGeo::Error::ParseError) do
+      parser.parse("POINT(1 2x)")
+    end
+    obj = parser.parse("POINT(3 4)")
+    assert_equal(3, obj.x)
+    assert_equal(4, obj.y)
+  end
 end
